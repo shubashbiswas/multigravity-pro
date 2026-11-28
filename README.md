@@ -13,8 +13,8 @@
 
 No more logging in and logging out. Switch profiles instantly from your terminal or launch multiple profiles side-by-side at the same time.
 
-> **Supported Operating Systems:** macOS, Windows (PowerShell 5.1 & Core 7+), and Linux.  
-> **Antigravity Compatibility:** Fully supports Antigravity IDE 2.0 (`Antigravity-IDE.exe` / `Antigravity IDE.app`) as well as classic Antigravity releases.
+> **Supported Operating Systems:** macOS, Windows (PowerShell 5.1 & Core 7+), Windows Subsystem for Linux (WSL), and Linux.  
+> **Antigravity Compatibility:** Fully supports Antigravity IDE 2.0+ (`Antigravity-IDE.exe`, `Antigravity IDE.app`, `antigravity-ide`) as well as classic Antigravity releases.
 
 ---
 
@@ -444,10 +444,15 @@ Default base path: `~/AntigravityProfiles/<name>` (or `%USERPROFILE%\Antigravity
 
 #### Linux
 - **Profile Folder:** `~/AntigravityProfiles/<name>`
-- **User Data:** `~/AntigravityProfiles/<name>/.config/Antigravity`
+- **User Data:** `~/AntigravityProfiles/<name>/.config/Antigravity IDE` (or `.config/Antigravity`)
 - **Cache & State:** `~/.cache`, `~/.local/share`, `~/.local/state`
-- **Extensions:** `~/AntigravityProfiles/<name>/.antigravity/extensions`
+- **Extensions:** `~/AntigravityProfiles/<name>/.antigravity-ide/extensions` (or `.antigravity/extensions`)
 - **Desktop Entry:** `~/.local/share/applications/multigravity-<name>.desktop`
+
+#### WSL (Windows Subsystem for Linux)
+- **Auto-Detection:** Detects the Windows-installed `Antigravity IDE` executable via WSL interop (or native Linux `antigravity-ide` under WSLg if installed).
+- **Shared Profile Store:** Uses `%USERPROFILE%\AntigravityProfiles\<name>` by default so profiles are shared seamlessly between PowerShell and WSL without slow `\\wsl.localhost` file locks.
+- **Automatic Remote Attachment:** Passing a WSL Linux path (e.g., `multigravity work .`) automatically attaches via `--remote wsl+$WSL_DISTRO_NAME`, while `/mnt/<drive>/...` paths are translated to Windows paths.
 
 ---
 

@@ -72,10 +72,13 @@ echo "  multigravity help"
 echo "  multigravity new <profile-name>"
 echo "  multigravity <profile-name>"
 
-if [ "$PLATFORM" = "linux" ] && ! command -v antigravity &>/dev/null && [ ! -x /usr/share/antigravity/antigravity ]; then
-  echo ""
-  echo "Note:"
-  echo "  Antigravity was not found on this machine."
-  echo "  Install Antigravity for Linux and ensure 'antigravity' is on PATH,"
-  echo "  or launch Multigravity with MULTIGRAVITY_APP=/path/to/antigravity."
+if [ "$PLATFORM" = "linux" ]; then
+  if ! "$INSTALL_DIR/multigravity" doctor 2>/dev/null | grep -q 'Antigravity: Found'; then
+    echo ""
+    echo "Note:"
+    echo "  Antigravity was not auto-detected yet."
+    echo "  On Linux, install Antigravity IDE ('antigravity-ide' or 'antigravity') on PATH."
+    echo "  On WSL, install Antigravity IDE on Windows (or inside WSL),"
+    echo "  or launch Multigravity with MULTIGRAVITY_APP=/path/to/antigravity."
+  fi
 fi

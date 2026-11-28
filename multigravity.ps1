@@ -6,7 +6,7 @@ Run multiple Antigravity IDE profiles at the same time.
 param (
     [Parameter(Position = 0, Mandatory = $false)]
     [string]$cmd,
-    
+
     [Parameter(Position = 1, Mandatory = $false)]
     [string]$arg1,
 
@@ -17,40 +17,96 @@ param (
     [string[]]$ForwardArgs
 )
 
+$SCRIPT_PATH = $PSCommandPath
 $BASE = if ($env:MULTIGRAVITY_HOME) { $env:MULTIGRAVITY_HOME } else { "$env:USERPROFILE\AntigravityProfiles" }
+
+function Resolve-AntigravityCliWrapper {
+    param([string]$CandidatePath)
+
+    if ([string]::IsNullOrWhiteSpace($CandidatePath) -or !(Test-Path $CandidatePath)) {
+        return $CandidatePath
+    }
+
+    # If a bin\*.cmd or bin\*.bat wrapper was found, prefer the GUI .exe in the parent folder
+    if ($CandidatePath -match '\.(cmd|bat)$') {
+        $binDir = Split-Path -Parent $CandidatePath
+        $rootDir = Split-Path -Parent $binDir
+        foreach ($exeName in @("Antigravity-IDE.exe", "Antigravity IDE.exe", "Antigravity.exe")) {
+            $exePath = Join-Path $rootDir $exeName
+            if (Test-Path $exePath) {
+                return $exePath
+            }
+        }
+    }
+
+    return $CandidatePath
+}
 
 function Find-Antigravity {
     $paths = @(
-        # Look for the new IDE executable in the standard installation paths
+        # Antigravity IDE (2.0+ / latest) standard installation paths
         "$env:LOCALAPPDATA\Programs\Antigravity IDE\Antigravity-IDE.exe",
-        "$env:PROGRAMFILES\Antigravity-ide\Antigravity-ide.exe",
-        "${env:ProgramFiles(x86)}\Antigravity IDE\Antigravity IDE.exe",
-        # Fallbacks in case it installed inside the original folder
         "$env:LOCALAPPDATA\Programs\Antigravity IDE\Antigravity IDE.exe",
+        "$env:PROGRAMFILES\Antigravity IDE\Antigravity-IDE.exe",
         "$env:PROGRAMFILES\Antigravity IDE\Antigravity IDE.exe",
-        "${env:ProgramFiles(x86)}\Antigravity IDE\Antigravity IDE.exe"
+        "$env:PROGRAMFILES\Antigravity-ide\Antigravity-ide.exe",
+        "${env:ProgramFiles(x86)}\Antigravity IDE\Antigravity-IDE.exe",
+        "${env:ProgramFiles(x86)}\Antigravity IDE\Antigravity IDE.exe",
+        # Classic / Antigravity App installation paths
+        "$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe",
+        "$env:PROGRAMFILES\Antigravity\Antigravity.exe",
+        "${env:ProgramFiles(x86)}\Antigravity\Antigravity.exe"
     )
     foreach ($p in $paths) {
-        if (Test-Path $p) { return $p }
+        if ($p -and (Test-Path $p)) { return $p }
     }
-    
+
     # Try to find in PATH
-    $exeCommand = Get-Command antigravity-ide.exe -ErrorAction SilentlyContinue
-    if ($exeCommand) { return $exeCommand.Source }
-    
+    foreach ($name in @("antigravity-ide.exe", "antigravity-ide", "antigravity.exe", "antigravity")) {
+        $exeCommand = Get-Command $name -ErrorAction SilentlyContinue
+        if ($exeCommand) {
+            return (Resolve-AntigravityCliWrapper $exeCommand.Source)
+        }
+    }
+
     return $null
 }
 
-$APP = if ($env:MULTIGRAVITY_APP) { $env:MULTIGRAVITY_APP } else { Find-Antigravity }
+$APP = if ($env:MULTIGRAVITY_APP) { Resolve-AntigravityCliWrapper $env:MULTIGRAVITY_APP } else { Find-Antigravity }
 
-function Get-DefaultUserDataDir {
-    if (Test-Path "$env:APPDATA\Antigravity IDE") {
-        return "$env:APPDATA\Antigravity IDE"
+function Test-IsAntigravityIde {
+    param([string]$AppPath)
+    if ([string]::IsNullOrWhiteSpace($AppPath)) { return $true }
+    return ($AppPath -match '(?i)antigravity[- ]?ide')
+}
+
+function Get-ProfileUserDataDir {
+    param([string]$ProfileDir, [string]$AppPath)
+    if (Test-IsAntigravityIde $AppPath) {
+        return "$ProfileDir\AppData\Roaming\Antigravity IDE"
     }
-    return "$env:APPDATA\Antigravity"
+    return "$ProfileDir\AppData\Roaming\Antigravity"
+}
+
+function Get-ProfileExtensionsDir {
+    param([string]$ProfileDir, [string]$AppPath)
+    if (Test-IsAntigravityIde $AppPath) {
+        return "$ProfileDir\.antigravity-ide\extensions"
+    }
+    return "$ProfileDir\.antigravity\extensions"
+}
+
+function Get-DefaultUserDataDirs {
+    $dirs = @()
+    if (Test-Path "$env:APPDATA\Antigravity IDE" -ErrorAction SilentlyContinue) { $dirs += "$env:APPDATA\Antigravity IDE" }
+    if (Test-Path "$env:APPDATA\Antigravity" -ErrorAction SilentlyContinue) { $dirs += "$env:APPDATA\Antigravity" }
+    return $dirs
 }
 
 function Get-DefaultExtensionsDir {
+    if (Test-Path "$env:USERPROFILE\.antigravity-ide\extensions" -ErrorAction SilentlyContinue) {
+        return "$env:USERPROFILE\.antigravity-ide\extensions"
+    }
     return "$env:USERPROFILE\.antigravity\extensions"
 }
 
@@ -61,6 +117,18 @@ function Get-TemplatesDir {
 function Test-AuthOnly {
     param($PROFILE)
     return Test-Path "$BASE\$PROFILE\.auth-only"
+}
+
+function Format-ProcessArgument {
+    param([string]$Arg)
+    if ($null -eq $Arg -or $Arg -eq "") {
+        return '""'
+    }
+    if ($Arg -match '[\s"]') {
+        $escaped = $Arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1'
+        return '"' + $escaped + '"'
+    }
+    return $Arg
 }
 
 function Write-Usage {
@@ -84,7 +152,7 @@ function Write-Usage {
     Write-Host "  doctor                  Run a system diagnosis"
     Write-Host "  stats                   Show storage usage per profile"
     Write-Host "  completion              Show setup instructions for shell completion"
-    Write-Host "  <name>                  Launch Antigravity with the given profile"
+    Write-Host "  <name> [args...]        Launch Antigravity with the given profile"
     Write-Host "  help                    Show this help"
     Write-Host ""
     Write-Host "Profile names: alphanumeric and hyphens only (e.g. work, personal, test-1)"
@@ -107,18 +175,72 @@ function Invoke-CreateProfile {
     $PROFILE_DIR = "$BASE\$PROFILE"
 
     New-Item -ItemType Directory -Force -Path "$PROFILE_DIR\.antigravity\extensions" | Out-Null
-    # --- ADD THIS NEW LINE ---
     New-Item -ItemType Directory -Force -Path "$PROFILE_DIR\.antigravity-ide\extensions" | Out-Null
-    # -------------------------
-    New-Item -ItemType Directory -Force -Path "$PROFILE_DIR\AppData\Roaming" | Out-Null
+    New-Item -ItemType Directory -Force -Path "$PROFILE_DIR\AppData\Roaming\Antigravity" | Out-Null
+    New-Item -ItemType Directory -Force -Path "$PROFILE_DIR\AppData\Roaming\Antigravity IDE" | Out-Null
     New-Item -ItemType Directory -Force -Path "$PROFILE_DIR\AppData\Local" | Out-Null
+}
+
+function New-DirectoryLink {
+    param([string]$LinkPath, [string]$TargetPath)
+    if (Test-Path $LinkPath) {
+        $existing = Get-Item -Path $LinkPath -Force -ErrorAction SilentlyContinue
+        if ($existing -and ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            return $true
+        }
+        # Replace only if empty directory
+        if ($existing -and $existing.PSIsContainer -and ((Get-ChildItem -Path $LinkPath -Force | Measure-Object).Count -eq 0)) {
+            Remove-Item $LinkPath -Force -ErrorAction SilentlyContinue
+        } else {
+            return $false
+        }
+    }
+
+    $parentDir = Split-Path -Parent $LinkPath
+    if (!(Test-Path $parentDir)) {
+        New-Item -ItemType Directory -Force -Path $parentDir | Out-Null
+    }
+
+    try {
+        New-Item -ItemType SymbolicLink -Path $LinkPath -Target $TargetPath -ErrorAction Stop | Out-Null
+        return $true
+    } catch {
+        try {
+            # Junction works on Windows without Administrator privileges or Developer Mode
+            New-Item -ItemType Junction -Path $LinkPath -Target $TargetPath -ErrorAction Stop | Out-Null
+            return $true
+        } catch {
+            return $false
+        }
+    }
+}
+
+function New-FileLink {
+    param([string]$LinkPath, [string]$TargetPath)
+    if (Test-Path $LinkPath) { return $true }
+
+    $parentDir = Split-Path -Parent $LinkPath
+    if (!(Test-Path $parentDir)) {
+        New-Item -ItemType Directory -Force -Path $parentDir | Out-Null
+    }
+
+    try {
+        New-Item -ItemType SymbolicLink -Path $LinkPath -Target $TargetPath -ErrorAction Stop | Out-Null
+        return $true
+    } catch {
+        try {
+            New-Item -ItemType HardLink -Path $LinkPath -Target $TargetPath -ErrorAction Stop | Out-Null
+            return $true
+        } catch {
+            return $false
+        }
+    }
 }
 
 function Invoke-CreateAuthOnlyProfile {
     param($PROFILE)
     $PROFILE_DIR = "$BASE\$PROFILE"
-    $defaultData = Get-DefaultUserDataDir
-    $defaultExt = Get-DefaultExtensionsDir
+    $defaultDataDirs = Get-DefaultUserDataDirs
 
     New-Item -ItemType Directory -Force -Path $PROFILE_DIR | Out-Null
 
@@ -132,40 +254,62 @@ function Invoke-CreateAuthOnlyProfile {
     New-Item -ItemType Directory -Force -Path $ideDataDir | Out-Null
     New-Item -ItemType Directory -Force -Path "$PROFILE_DIR\AppData\Local" | Out-Null
 
-    # Symlink shared settings from default installation
-    if (Test-Path "$defaultData\User") {
-        foreach ($item in @("settings.json", "keybindings.json", "snippets")) {
-            $src = "$defaultData\User\$item"
-            foreach ($destDir in @($dataDir, $ideDataDir)) {
+    # Link shared settings from default installation (check IDE dir first, then classic)
+    $linkWarning = $false
+    foreach ($defaultData in $defaultDataDirs) {
+        $srcUserDir = "$defaultData\User"
+        if (!(Test-Path $srcUserDir)) { continue }
+
+        foreach ($item in @("settings.json", "keybindings.json")) {
+            $src = "$srcUserDir\$item"
+            if (!(Test-Path $src)) { continue }
+            foreach ($destDir in @($ideDataDir, $dataDir)) {
                 $dest = "$destDir\$item"
-                if ((Test-Path $src) -and !(Test-Path $dest)) {
-                    New-Item -ItemType SymbolicLink -Path $dest -Target $src -ErrorAction SilentlyContinue | Out-Null
+                if (!(Test-Path $dest)) {
+                    if (!(New-FileLink -LinkPath $dest -Target $src)) {
+                        $linkWarning = $true
+                    }
+                }
+            }
+        }
+
+        $srcSnippets = "$srcUserDir\snippets"
+        if (Test-Path $srcSnippets) {
+            foreach ($destDir in @($ideDataDir, $dataDir)) {
+                $destSnippets = "$destDir\snippets"
+                if (!(Test-Path $destSnippets)) {
+                    if (!(New-DirectoryLink -LinkPath $destSnippets -Target $srcSnippets)) {
+                        $linkWarning = $true
+                    }
                 }
             }
         }
     }
 
-    # Symlink extensions to default (shared, not copied)
+    # Link extensions to default (shared via symlink or junction)
+    $sysExt = "$env:USERPROFILE\.antigravity\extensions"
     $extDir = "$PROFILE_DIR\.antigravity\extensions"
-    if (Test-Path $defaultExt) {
-        if (Test-Path $extDir) { Remove-Item $extDir -Force -ErrorAction SilentlyContinue }
-        New-Item -ItemType Directory -Force -Path "$PROFILE_DIR\.antigravity" | Out-Null
-        New-Item -ItemType SymbolicLink -Path $extDir -Target $defaultExt -ErrorAction SilentlyContinue | Out-Null
+    if (Test-Path $sysExt -ErrorAction SilentlyContinue) {
+        if (!(New-DirectoryLink -LinkPath $extDir -Target $sysExt)) {
+            $linkWarning = $true
+        }
     } else {
         New-Item -ItemType Directory -Force -Path $extDir | Out-Null
     }
-    # --- ADD THIS NEW BLOCK FOR THE 2.0.1 IDE ---
+
     $sysIdeExt = "$env:USERPROFILE\.antigravity-ide\extensions"
     $ideExtDir = "$PROFILE_DIR\.antigravity-ide\extensions"
-    
-    if (Test-Path $sysIdeExt) {
-        if (Test-Path $ideExtDir) { Remove-Item $ideExtDir -Force -ErrorAction SilentlyContinue }
-        New-Item -ItemType Directory -Force -Path "$PROFILE_DIR\.antigravity-ide" | Out-Null
-        New-Item -ItemType SymbolicLink -Path $ideExtDir -Target $sysIdeExt -ErrorAction SilentlyContinue | Out-Null
+    if (Test-Path $sysIdeExt -ErrorAction SilentlyContinue) {
+        if (!(New-DirectoryLink -LinkPath $ideExtDir -Target $sysIdeExt)) {
+            $linkWarning = $true
+        }
     } else {
         New-Item -ItemType Directory -Force -Path $ideExtDir | Out-Null
     }
-    # --------------------------------------------
+
+    if ($linkWarning) {
+        Write-Warning "Some shared settings could not be linked. Enable Windows Developer Mode for full symlink support."
+    }
 }
 
 function Invoke-LaunchProfile {
@@ -178,22 +322,60 @@ function Invoke-LaunchProfile {
     }
 
     if ([string]::IsNullOrEmpty($APP) -or !(Test-Path $APP)) {
-        Write-Error "Error: Antigravity.exe not found"
+        Write-Error "Error: Antigravity executable not found. Install Antigravity IDE or set MULTIGRAVITY_APP."
         exit 1
     }
 
+    $dataDir = Get-ProfileUserDataDir -ProfileDir $PROFILE_DIR -AppPath $APP
+    $extDir = Get-ProfileExtensionsDir -ProfileDir $PROFILE_DIR -AppPath $APP
+
+    New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+    New-Item -ItemType Directory -Force -Path $extDir | Out-Null
+    New-Item -ItemType Directory -Force -Path "$PROFILE_DIR\AppData\Local" | Out-Null
+
     Write-Host "Launching Antigravity profile '$PROFILE'"
-    
-    # Launch Antigravity with isolated USERPROFILE
-    $env:USERPROFILE = $PROFILE_DIR
-    $env:APPDATA = "$PROFILE_DIR\AppData\Roaming"
-    $env:LOCALAPPDATA = "$PROFILE_DIR\AppData\Local"
-    
+
+    # Respect user-supplied --user-data-dir / --extensions-dir if explicitly provided
+    $hasUserDataDir = $false
+    $hasExtensionsDir = $false
     if ($ArgsToForward) {
-        Start-Process -FilePath $APP -ArgumentList $ArgsToForward
+        foreach ($arg in $ArgsToForward) {
+            if ($arg -eq "--user-data-dir" -or $arg -like "--user-data-dir=*") { $hasUserDataDir = $true }
+            if ($arg -eq "--extensions-dir" -or $arg -like "--extensions-dir=*") { $hasExtensionsDir = $true }
+        }
     }
-    else {
-        Start-Process -FilePath $APP
+
+    $launchArgs = @()
+    if (-not $hasUserDataDir) {
+        $launchArgs += @("--user-data-dir", $dataDir)
+    }
+    if (-not $hasExtensionsDir) {
+        $launchArgs += @("--extensions-dir", $extDir)
+    }
+    if ($ArgsToForward) {
+        $launchArgs += $ArgsToForward
+    }
+
+    $argString = ($launchArgs | ForEach-Object { Format-ProcessArgument $_ }) -join ' '
+
+    # Isolate child environment without permanently mutating the caller's PowerShell session
+    $prevUserProfile = $env:USERPROFILE
+    $prevHome = $env:HOME
+    $prevAppData = $env:APPDATA
+    $prevLocalAppData = $env:LOCALAPPDATA
+
+    try {
+        $env:USERPROFILE = $PROFILE_DIR
+        $env:HOME = $PROFILE_DIR
+        $env:APPDATA = "$PROFILE_DIR\AppData\Roaming"
+        $env:LOCALAPPDATA = "$PROFILE_DIR\AppData\Local"
+
+        Start-Process -FilePath $APP -ArgumentList $argString
+    } finally {
+        $env:USERPROFILE = $prevUserProfile
+        if ($null -eq $prevHome) { Remove-Item Env:HOME -ErrorAction SilentlyContinue } else { $env:HOME = $prevHome }
+        $env:APPDATA = $prevAppData
+        $env:LOCALAPPDATA = $prevLocalAppData
     }
 }
 
@@ -218,52 +400,74 @@ function Invoke-ListProfiles {
     }
 }
 
+function Get-MultigravityScriptPath {
+    if (-not [string]::IsNullOrWhiteSpace($SCRIPT_PATH) -and (Test-Path $SCRIPT_PATH)) {
+        return $SCRIPT_PATH
+    }
+    $psCandidate = "$env:USERPROFILE\.local\bin\multigravity.ps1"
+    if (Test-Path $psCandidate) {
+        return $psCandidate
+    }
+    $cmdObj = Get-Command multigravity -ErrorAction SilentlyContinue
+    if ($cmdObj) {
+        if ($cmdObj.Source -match '\.cmd$') {
+            $siblingPs1 = [System.IO.Path]::ChangeExtension($cmdObj.Source, ".ps1")
+            if (Test-Path $siblingPs1) { return $siblingPs1 }
+        }
+        return $cmdObj.Source
+    }
+    return $null
+}
+
 function Invoke-CreateShortcut {
     param($PROFILE)
     $APP_NAME = "Multigravity $PROFILE"
     $SHORTCUT_PATH = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\$APP_NAME.lnk"
-    
-    $SCRIPT_PATH = $MyInvocation.MyCommand.Path
-    # If script path is empty (e.g. running from prompt), try to find it
-    if ([string]::IsNullOrEmpty($SCRIPT_PATH)) {
-        $cmdObj = Get-Command multigravity -ErrorAction SilentlyContinue
-        if ($cmdObj) { $SCRIPT_PATH = $cmdObj.Source }
-    }
-    
-    $WshShell = New-Object -comObject WScript.Shell
-    $Shortcut = $WshShell.CreateShortcut($SHORTCUT_PATH)
-    $Shortcut.TargetPath = "powershell.exe"
-    $Shortcut.Arguments = "-WindowStyle Hidden -ExecutionPolicy Bypass -Command `"& '$SCRIPT_PATH' $PROFILE`""
-    if ($APP) {
-        $Shortcut.IconLocation = "$APP, 0"
-    }
-    $Shortcut.Save()
+    $targetScript = Get-MultigravityScriptPath
 
-    Write-Host "Shortcut created: $SHORTCUT_PATH"
+    if ([string]::IsNullOrWhiteSpace($targetScript)) {
+        Write-Warning "Could not locate multigravity.ps1; skipping Start Menu shortcut."
+        return
+    }
+
+    try {
+        $WshShell = New-Object -comObject WScript.Shell
+        $Shortcut = $WshShell.CreateShortcut($SHORTCUT_PATH)
+        $Shortcut.TargetPath = "powershell.exe"
+        $Shortcut.Arguments = "-WindowStyle Hidden -ExecutionPolicy Bypass -File `"$targetScript`" $PROFILE"
+        if ($APP -and (Test-Path $APP)) {
+            $Shortcut.IconLocation = "$APP, 0"
+        }
+        $Shortcut.Save()
+        Write-Host "Shortcut created: $SHORTCUT_PATH"
+    } catch {
+        Write-Warning "Could not create Start Menu shortcut: $_"
+    }
 }
 
 function Invoke-NewProfile {
-    param($PROFILE, [string[]]$ExtraArgs)
+    param([string[]]$AllArgs)
 
-    # Parse flags from extra args
+    $PROFILE = ""
     $authOnly = $false
     $fromTemplate = ""
     $i = 0
-    while ($i -lt $ExtraArgs.Count) {
-        switch ($ExtraArgs[$i]) {
+    while ($i -lt $AllArgs.Count) {
+        switch ($AllArgs[$i]) {
             "--auth-only" { $authOnly = $true }
             "--from" {
                 $i++
-                if ($i -lt $ExtraArgs.Count) { $fromTemplate = $ExtraArgs[$i] }
+                if ($i -lt $AllArgs.Count) { $fromTemplate = $AllArgs[$i] }
+            }
+            default {
+                if ($AllArgs[$i] -like "-*") {
+                    Write-Error "Error: unknown option: $($AllArgs[$i])"
+                    exit 1
+                }
+                $PROFILE = $AllArgs[$i]
             }
         }
         $i++
-    }
-
-    # If profile wasn't the first positional arg, it might be in ExtraArgs
-    if ([string]::IsNullOrWhiteSpace($PROFILE)) {
-        Write-Error "Error: profile name required"
-        exit 1
     }
 
     Validate-Name $PROFILE
@@ -308,7 +512,7 @@ function Invoke-DeleteProfile {
     if ($confirm -match "^[Yy]$") {
         try {
             Remove-Item -Recurse -Force $PROFILE_DIR -ErrorAction Stop
-            
+
             $SHORTCUT_PATH = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Multigravity $PROFILE.lnk"
             if (Test-Path $SHORTCUT_PATH) {
                 Remove-Item -Force $SHORTCUT_PATH
@@ -403,8 +607,15 @@ function Invoke-ProfileStats {
     $profiles = Get-ChildItem -Directory -Path $BASE | Where-Object { $_.Name -ne ".templates" }
     foreach ($p in $profiles) {
         $size = Get-FolderSize $p.FullName
-        $extPath = Join-Path $p.FullName ".antigravity-ide\extensions"
-        $extCount = if (Test-Path $extPath) { (Get-ChildItem $extPath).Count } else { 0 }
+        $ideExtPath = Join-Path $p.FullName ".antigravity-ide\extensions"
+        $classicExtPath = Join-Path $p.FullName ".antigravity\extensions"
+        $extCount = 0
+        if (Test-Path $ideExtPath) {
+            $extCount = (Get-ChildItem $ideExtPath -ErrorAction SilentlyContinue | Measure-Object).Count
+        }
+        if ($extCount -eq 0 -and (Test-Path $classicExtPath)) {
+            $extCount = (Get-ChildItem $classicExtPath -ErrorAction SilentlyContinue | Measure-Object).Count
+        }
         Write-Host ("{0,-20} {1,-10} {2,-10}" -f $p.Name, $size, $extCount)
     }
 
@@ -421,7 +632,8 @@ function Invoke-DoctorCli {
 
     # 1. Antigravity Installation
     if ($APP -and (Test-Path $APP)) {
-        Write-Host "  [OK] Antigravity: Found at $APP"
+        $flavor = if (Test-IsAntigravityIde $APP) { "Antigravity IDE" } else { "Antigravity" }
+        Write-Host "  [OK] Antigravity: Found $flavor at $APP"
     } else {
         Write-Host "  [FAIL] Antigravity: Not found. Ensure it is installed or set MULTIGRAVITY_APP."
         $errors++
@@ -438,7 +650,6 @@ function Invoke-DoctorCli {
 
     # 3. Base Directory
     if (Test-Path $BASE) {
-        # Check writability
         try {
             $testFile = Join-Path $BASE ".write-test"
             New-Item -ItemType File -Path $testFile -Force -ErrorAction Stop | Out-Null
@@ -466,14 +677,10 @@ function Invoke-DoctorCli {
 
 function Invoke-UpdateCli {
     $script_url = "https://raw.githubusercontent.com/shubashbiswas/multigravity-pro/main/multigravity.ps1"
-    $target = $MyInvocation.MyCommand.Path
-    if ([string]::IsNullOrEmpty($target)) {
-        $cmdObj = Get-Command multigravity -ErrorAction SilentlyContinue
-        if ($cmdObj) { $target = $cmdObj.Source }
-    }
+    $target = Get-MultigravityScriptPath
 
-    if ([string]::IsNullOrEmpty($target)) {
-        Write-Error "Error: could not determine script path for update"
+    if ([string]::IsNullOrEmpty($target) -or $target -notmatch '\.ps1$') {
+        Write-Error "Error: could not determine multigravity.ps1 script path for update"
         exit 1
     }
 
@@ -503,7 +710,7 @@ function Invoke-GenerateCompletion {
 Register-ArgumentCompleter -Native -CommandName multigravity -ScriptBlock {
     param(`$wordToComplete, `$commandAst, `$cursorPosition)
     `$opts = @('new', 'list', 'status', 'rename', 'delete', 'clone', 'template', 'export', 'import', 'update', 'doctor', 'stats', 'completion', 'help')
-    `$profiles = if (Test-Path '$BASE') { Get-ChildItem -Directory -Path '$BASE' | Select-Object -ExpandProperty Name } else { @() }
+    `$profiles = if (Test-Path '$BASE') { Get-ChildItem -Directory -Path '$BASE' | Where-Object { `$_.Name -ne '.templates' } | Select-Object -ExpandProperty Name } else { @() }
     (`$opts + `$profiles) | Where-Object { `$_ -like "`$wordToComplete*" } | ForEach-Object {
         [System.Management.Automation.CompletionResult]::new(`$_, `$_, 'ParameterValue', `$_)
     }
@@ -592,39 +799,38 @@ function Invoke-StatusProfiles {
     Write-Host ("{0,-16} {1,-10} {2,-12} {3,-20} {4}" -f "PROFILE", "STATUS", "TYPE", "LAST USED", "SIZE")
     Write-Host ("{0,-16} {1,-10} {2,-12} {3,-20} {4}" -f "-------", "------", "----", "---------", "----")
 
+    # Query running Antigravity processes once
+    $runningCmdLines = @()
+    try {
+        $procs = Get-CimInstance Win32_Process -Filter "Name LIKE 'Antigravity%'" -ErrorAction SilentlyContinue
+        if ($procs) {
+            $runningCmdLines = @($procs | Where-Object { $_.CommandLine } | Select-Object -ExpandProperty CommandLine)
+        }
+    } catch { }
+
     $profiles = Get-ChildItem -Directory -Path $BASE -ErrorAction SilentlyContinue
     foreach ($p in $profiles) {
-        # Skip .templates directory
         if ($p.Name -eq ".templates") { continue }
 
-        # Check if running
         $status = "stopped"
-        $procs = Get-Process | Where-Object { $_.ProcessName -eq "Antigravity" -or $_.ProcessName -eq "Antigravity IDE" } -ErrorAction SilentlyContinue
-        if ($procs) {
-            foreach ($proc in $procs) {
-                try {
-                    $cmdLine = (Get-CimInstance Win32_Process -Filter "ProcessId = $($proc.Id)" -ErrorAction SilentlyContinue).CommandLine
-                    if ($cmdLine -and $cmdLine -like "*$($p.Name)*") {
-                        $status = "running"
-                        break
-                    }
-                } catch { }
+        $profileNeedle1 = "$($p.FullName)\AppData"
+        $profileNeedle2 = "$($p.FullName)\.antigravity"
+        foreach ($cmdLine in $runningCmdLines) {
+            if ($cmdLine.IndexOf($profileNeedle1, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+                $cmdLine.IndexOf($profileNeedle2, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $status = "running"
+                break
             }
         }
 
-        # Type
         $ptype = "full"
         if (Test-Path "$($p.FullName)\.auth-only") {
             $ptype = "auth-only"
         }
 
-        # Last used
         $lastUsed = $p.LastWriteTime.ToString("yyyy-MM-dd HH:mm")
-
-        # Size
         $size = Get-FolderSize $p.FullName
 
-        # Color for running
         if ($status -eq "running") {
             Write-Host ("{0,-16} " -f $p.Name) -NoNewline
             Write-Host ("{0,-10} " -f $status) -NoNewline -ForegroundColor Green
@@ -669,7 +875,6 @@ function Invoke-ImportProfile {
         exit 1
     }
 
-    # Auto-detect profile name from archive if not provided
     if ([string]::IsNullOrWhiteSpace($PROFILE)) {
         $PROFILE = [System.IO.Path]::GetFileNameWithoutExtension($ArchivePath)
     }
@@ -686,17 +891,14 @@ function Invoke-ImportProfile {
 
     Write-Host "Importing profile as '$PROFILE'..."
 
-    # Extract to temp, then move to correct name
     $tempDir = "$BASE\_import_temp_$(Get-Random)"
     Expand-Archive -Path $ArchivePath -DestinationPath $tempDir -Force
 
     $extracted = Get-ChildItem -Directory -Path $tempDir
     if ($extracted.Count -eq 1) {
-        # Archive had a single root dir — move it
         Move-Item -Path $extracted[0].FullName -Destination $PROFILE_DIR
         Remove-Item $tempDir -Recurse -Force
     } else {
-        # Archive had loose files — rename temp dir
         Rename-Item -Path $tempDir -NewName $PROFILE
     }
 
@@ -706,10 +908,11 @@ function Invoke-ImportProfile {
 
 switch ($cmd) {
     "new" {
-        $extraArgs = @()
-        if ($arg2) { $extraArgs += $arg2 }
-        if ($ForwardArgs) { $extraArgs += $ForwardArgs }
-        Invoke-NewProfile $arg1 $extraArgs
+        $allNewArgs = @()
+        if ($arg1) { $allNewArgs += $arg1 }
+        if ($arg2) { $allNewArgs += $arg2 }
+        if ($ForwardArgs) { $allNewArgs += $ForwardArgs }
+        Invoke-NewProfile $allNewArgs
     }
     "list" {
         Invoke-ListProfiles
@@ -777,7 +980,7 @@ switch ($cmd) {
         if ($arg1) { $AllArgs += $arg1 }
         if ($arg2) { $AllArgs += $arg2 }
         if ($ForwardArgs) { $AllArgs += $ForwardArgs }
-        
+
         Invoke-LaunchProfile $cmd $AllArgs
     }
 }
