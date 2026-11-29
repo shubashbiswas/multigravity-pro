@@ -707,43 +707,46 @@ EOF
 create_shortcut_wsl_windows() {
   local profile=$1
   local app
+  local launcher
   app="$(find_app 2>/dev/null || true)"
+  launcher="$(script_path)"
 
   command -v powershell.exe >/dev/null 2>&1 || return 0
 
-  local win_appdata win_home ps_script win_shortcut win_app="" win_data_dir="" win_ext_dir=""
+  local win_appdata win_home win_shortcut win_icon=""
   win_appdata="$(win_cmd_var APPDATA 2>/dev/null)" || return 0
   win_home="$(win_cmd_var USERPROFILE 2>/dev/null)" || return 0
   win_shortcut="${win_appdata}\\Microsoft\\Windows\\Start Menu\\Programs\\Multigravity ${profile}.lnk"
-  ps_script="${win_home}\\.local\\bin\\multigravity.ps1"
 
   if [ -n "$app" ] && is_windows_app "$app"; then
-    win_app="$(wslpath -w "$app" 2>/dev/null || true)"
-    win_data_dir="$(wslpath -w "$(user_data_dir "$(profile_dir "$profile")" "$app")" 2>/dev/null || true)"
-    win_ext_dir="$(wslpath -w "$(extensions_dir "$(profile_dir "$profile")" "$app")" 2>/dev/null || true)"
+    win_icon="$(wslpath -w "$app" 2>/dev/null || true)"
   fi
 
   MG_SHORTCUT_PATH="$win_shortcut" \
-  MG_PS_SCRIPT="$ps_script" \
-  MG_WIN_APP="$win_app" \
-  MG_WIN_DATA_DIR="$win_data_dir" \
-  MG_WIN_EXT_DIR="$win_ext_dir" \
+  MG_WSL_SCRIPT="$launcher" \
+  MG_WSL_DISTRO="${WSL_DISTRO_NAME-}" \
+  MG_PROFILE_HOME="$BASE" \
+  MG_APP_OVERRIDE="${MULTIGRAVITY_APP-}" \
+  MG_WIN_ICON="$win_icon" \
   MG_PROFILE="$profile" \
-  WSLENV="MG_SHORTCUT_PATH:MG_PS_SCRIPT:MG_WIN_APP:MG_WIN_DATA_DIR:MG_WIN_EXT_DIR:MG_PROFILE" \
+  WSLENV="${WSLENV:+$WSLENV:}MG_SHORTCUT_PATH:MG_WSL_SCRIPT:MG_WSL_DISTRO:MG_PROFILE_HOME:MG_APP_OVERRIDE:MG_WIN_ICON:MG_PROFILE" \
   powershell.exe -NoProfile -Command '
     $WshShell = New-Object -ComObject WScript.Shell;
     $Shortcut = $WshShell.CreateShortcut($env:MG_SHORTCUT_PATH);
-    if (Test-Path $env:MG_PS_SCRIPT) {
-      $Shortcut.TargetPath = "powershell.exe";
-      $Shortcut.Arguments = "-WindowStyle Hidden -ExecutionPolicy Bypass -File `"$env:MG_PS_SCRIPT`" $($env:MG_PROFILE)";
-    } elseif ($env:MG_WIN_APP) {
-      $Shortcut.TargetPath = $env:MG_WIN_APP;
-      $Shortcut.Arguments = "--user-data-dir `"$env:MG_WIN_DATA_DIR`" --extensions-dir `"$env:MG_WIN_EXT_DIR`"";
-    } else {
-      $Shortcut.TargetPath = "wsl.exe";
-      $Shortcut.Arguments = "multigravity $($env:MG_PROFILE)";
-    }
-    if ($env:MG_WIN_APP -and (Test-Path $env:MG_WIN_APP)) { $Shortcut.IconLocation = "$($env:MG_WIN_APP), 0" }
+    $Shortcut.TargetPath = "wsl.exe";
+    $quoteArg = {
+      param($value)
+      $dq = [string][char]34;
+      $escaped = $value -replace "(\\*)`"", "`$1`$1\`"" -replace "(\\+)$", "`$1`$1";
+      $dq + $escaped + $dq
+    };
+    $wslArgs = @();
+    if ($env:MG_WSL_DISTRO) { $wslArgs += @("-d", (& $quoteArg $env:MG_WSL_DISTRO)) }
+    $wslArgs += @("--exec", "/usr/bin/env", (& $quoteArg "MULTIGRAVITY_HOME=$env:MG_PROFILE_HOME"));
+    if ($env:MG_APP_OVERRIDE) { $wslArgs += (& $quoteArg "MULTIGRAVITY_APP=$env:MG_APP_OVERRIDE") }
+    $wslArgs += @((& $quoteArg $env:MG_WSL_SCRIPT), (& $quoteArg $env:MG_PROFILE));
+    $Shortcut.Arguments = $wslArgs -join " ";
+    if ($env:MG_WIN_ICON -and (Test-Path $env:MG_WIN_ICON)) { $Shortcut.IconLocation = "$($env:MG_WIN_ICON), 0" }
     $Shortcut.Save();
   ' >/dev/null 2>&1 && print_info "Shortcut created: $win_shortcut" || true
 }
