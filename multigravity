@@ -57,8 +57,10 @@ win_cmd_var() {
 }
 
 wsl_win_home_unix() {
-  local win_home
-  win_home="$(win_cmd_var USERPROFILE)" || return 1
+  local win_home=${MULTIGRAVITY_WINDOWS_USERPROFILE-}
+  if [ -z "$win_home" ]; then
+    win_home="$(win_cmd_var USERPROFILE)" || return 1
+  fi
   wslpath -u "$win_home" 2>/dev/null
 }
 
@@ -278,6 +280,11 @@ use_windows_layout() {
 
 profile_dir() {
   printf '%s/%s\n' "$BASE" "$1"
+}
+
+remote_profile_dir() {
+  local home=${MULTIGRAVITY_WSL_ORIGINAL_HOME:-$HOME}
+  printf '%s/.local/share/multigravity/remote-servers/%s\n' "$home" "$1"
 }
 
 user_data_dir() {
@@ -923,15 +930,47 @@ launch_profile() {
 
   if is_windows_app "$app"; then
     local win_profile win_appdata win_localappdata win_data_dir win_ext_dir
-    local remote_agent_folder
+    local remote_agent_folder remote_home remote_bash_env wsl_home win_userprofile home_item home_item_name
     win_profile="$(wslpath -w "$profile_path")"
     win_appdata="$(wslpath -w "$profile_path/AppData/Roaming")"
     win_localappdata="$(wslpath -w "$profile_path/AppData/Local")"
     win_data_dir="$(wslpath -w "$data_dir")"
     win_ext_dir="$(wslpath -w "$ext_dir")"
-    remote_agent_folder="$HOME/.local/share/multigravity/remote-servers/$profile"
-    mkdir -p "$remote_agent_folder"
-    chmod 700 "$remote_agent_folder"
+    wsl_home="${MULTIGRAVITY_WSL_ORIGINAL_HOME:-$HOME}"
+    win_userprofile="${MULTIGRAVITY_WINDOWS_USERPROFILE-}"
+    if [ -z "$win_userprofile" ]; then
+      win_userprofile="$(win_cmd_var USERPROFILE 2>/dev/null || true)"
+    fi
+    remote_agent_folder="$(remote_profile_dir "$profile")"
+    remote_home="$remote_agent_folder/home"
+    remote_bash_env="$remote_agent_folder/bash_env"
+    mkdir -p "$remote_home"
+    chmod 700 "$remote_agent_folder" "$remote_home"
+
+    for home_item in "$wsl_home"/.[!.]* "$wsl_home"/*; do
+      [ -e "$home_item" ] || [ -L "$home_item" ] || continue
+      home_item_name=${home_item##*/}
+      case "$home_item_name" in
+        .gemini|.antigravity-ide-server|.cache|.local) continue ;;
+      esac
+      if [ ! -e "$remote_home/$home_item_name" ] && [ ! -L "$remote_home/$home_item_name" ]; then
+        ln -s "$home_item" "$remote_home/$home_item_name"
+      fi
+    done
+    if [ -d "$wsl_home/.local/bin" ] && [ ! -e "$remote_home/.local/bin" ]; then
+      mkdir -p "$remote_home/.local"
+      ln -s "$wsl_home/.local/bin" "$remote_home/.local/bin"
+    fi
+
+    {
+      printf 'export HOME=%q\n' "$remote_home"
+      printf 'export GEMINI_CLI_HOME="$HOME"\n'
+      printf 'export XDG_CONFIG_HOME="$HOME/.config"\n'
+      printf 'export XDG_CACHE_HOME="$HOME/.cache"\n'
+      printf 'export XDG_DATA_HOME="$HOME/.local/share"\n'
+      printf 'export XDG_STATE_HOME="$HOME/.local/state"\n'
+    } > "$remote_bash_env"
+    chmod 600 "$remote_bash_env"
 
     local -a win_args=()
     [ "$has_user_data_dir" = false ] && win_args+=(--user-data-dir "$win_data_dir")
@@ -980,7 +1019,10 @@ launch_profile() {
     APPDATA="$win_appdata" \
     LOCALAPPDATA="$win_localappdata" \
     VSCODE_AGENT_FOLDER="$remote_agent_folder" \
-    WSLENV="USERPROFILE:HOME:APPDATA:LOCALAPPDATA:VSCODE_AGENT_FOLDER" \
+    BASH_ENV="$remote_bash_env" \
+    MULTIGRAVITY_WSL_ORIGINAL_HOME="$wsl_home" \
+    MULTIGRAVITY_WINDOWS_USERPROFILE="$win_userprofile" \
+    WSLENV="USERPROFILE:HOME:APPDATA:LOCALAPPDATA:VSCODE_AGENT_FOLDER:BASH_ENV:MULTIGRAVITY_WSL_ORIGINAL_HOME:MULTIGRAVITY_WINDOWS_USERPROFILE" \
     nohup "$app" ${win_args[@]+"${win_args[@]}"} >/dev/null 2>&1 &
     return 0
   fi
@@ -1086,11 +1128,13 @@ new_profile() {
 delete_profile() {
   local profile=$1
   local profile_path
+  local remote_path
   local confirm
 
   validate_name "$profile"
 
   profile_path="$(profile_dir "$profile")"
+  remote_path="$(remote_profile_dir "$profile")"
   if [ ! -d "$profile_path" ]; then
     abort "profile '$profile' does not exist"
   fi
@@ -1098,6 +1142,9 @@ delete_profile() {
   read -r -p "Delete profile '$profile' and all its data? [y/N] " confirm
   if [[ "$confirm" =~ ^[Yy]$ ]]; then
     rm -rf "$profile_path"
+    if [ -d "$remote_path" ] || [ -L "$remote_path" ]; then
+      rm -rf "$remote_path"
+    fi
     remove_shortcut "$profile"
     print_info "Deleted profile '$profile'"
   else
@@ -1110,12 +1157,16 @@ rename_profile() {
   local new=$2
   local old_path
   local new_path
+  local old_remote_path
+  local new_remote_path
 
   validate_name "$old"
   validate_name "$new"
 
   old_path="$(profile_dir "$old")"
   new_path="$(profile_dir "$new")"
+  old_remote_path="$(remote_profile_dir "$old")"
+  new_remote_path="$(remote_profile_dir "$new")"
 
   if [ ! -d "$old_path" ]; then
     abort "profile '$old' does not exist"
@@ -1123,8 +1174,15 @@ rename_profile() {
   if [ -d "$new_path" ]; then
     abort "profile '$new' already exists"
   fi
+  if { [ -d "$old_remote_path" ] || [ -L "$old_remote_path" ]; } &&
+    { [ -e "$new_remote_path" ] || [ -L "$new_remote_path" ]; }; then
+    abort "remote profile data for '$new' already exists"
+  fi
 
   mv "$old_path" "$new_path"
+  if [ -d "$old_remote_path" ] || [ -L "$old_remote_path" ]; then
+    mv "$old_remote_path" "$new_remote_path"
+  fi
   remove_shortcut "$old"
   create_shortcut "$new"
 
