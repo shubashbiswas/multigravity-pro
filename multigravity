@@ -863,6 +863,24 @@ resolve_wsl_path_arg() {
   fi
 }
 
+encode_uri_path() {
+  local input=$1
+  local output=""
+  local char encoded
+  local LC_ALL=C
+  local i
+
+  for ((i = 0; i < ${#input}; i++)); do
+    char=${input:i:1}
+    case "$char" in
+      [a-zA-Z0-9/._~-]) output+="$char" ;;
+      *) printf -v encoded '%%%02X' "'$char"; output+="$encoded" ;;
+    esac
+  done
+
+  printf '%s\n' "$output"
+}
+
 launch_profile() {
   local profile=$1
   shift || true
@@ -915,7 +933,7 @@ launch_profile() {
 
     local -a forwarded=()
     local skip_next=false
-    local inject_remote=""
+    local has_wsl_folder_uri=false
     for arg in "$@"; do
       if [ "$skip_next" = true ]; then
         forwarded+=("$arg")
@@ -924,7 +942,7 @@ launch_profile() {
       fi
 
       case "$arg" in
-        --user-data-dir|--extensions-dir|--remote|--profile|--locale|--goto|-g|-r|--add|-a|--diff|-d|--merge|-m|--wait|-w|--log|--sync|--inspect-extensions|--inspect-brk-extensions)
+        --user-data-dir|--extensions-dir|--remote|--folder-uri|--file-uri|--profile|--locale|--goto|-g|-r|--add|-a|--diff|-d|--merge|-m|--wait|-w|--log|--sync|--inspect-extensions|--inspect-brk-extensions)
           forwarded+=("$arg")
           skip_next=true
           ;;
@@ -937,10 +955,8 @@ launch_profile() {
           if [ "$has_remote" = false ] && [[ "$resolved" == /mnt/[a-zA-Z]/* || "$resolved" == /mnt/[a-zA-Z] ]]; then
             forwarded+=("$(wslpath -w "$resolved")")
           elif [ "$has_remote" = false ] && [ -n "${WSL_DISTRO_NAME-}" ] && [[ "$resolved" == /* ]]; then
-            if [ -z "$inject_remote" ]; then
-              inject_remote="wsl+${WSL_DISTRO_NAME}"
-            fi
-            forwarded+=("$resolved")
+            forwarded+=(--folder-uri "vscode-remote://wsl+$(encode_uri_path "$WSL_DISTRO_NAME")$(encode_uri_path "$resolved")")
+            has_wsl_folder_uri=true
           else
             forwarded+=("$arg")
           fi
@@ -948,11 +964,8 @@ launch_profile() {
       esac
     done
 
-    if [ "$has_new_window" = false ] && { [ "$has_remote" = true ] || [ -n "$inject_remote" ]; }; then
+    if [ "$has_new_window" = false ] && { [ "$has_remote" = true ] || [ "$has_wsl_folder_uri" = true ]; }; then
       win_args+=(--new-window)
-    fi
-    if [ -n "$inject_remote" ]; then
-      win_args+=(--remote "$inject_remote")
     fi
     win_args+=(${forwarded[@]+"${forwarded[@]}"})
 
