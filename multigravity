@@ -888,12 +888,14 @@ launch_profile() {
   local has_user_data_dir=false
   local has_extensions_dir=false
   local has_remote=false
+  local has_new_window=false
   local arg
   for arg in "$@"; do
     case "$arg" in
       --user-data-dir|--user-data-dir=*) has_user_data_dir=true ;;
       --extensions-dir|--extensions-dir=*) has_extensions_dir=true ;;
       --remote|--remote=*) has_remote=true ;;
+      --new-window|-n) has_new_window=true ;;
     esac
   done
 
@@ -946,6 +948,9 @@ launch_profile() {
       esac
     done
 
+    if [ "$has_new_window" = false ] && { [ "$has_remote" = true ] || [ -n "$inject_remote" ]; }; then
+      win_args+=(--new-window)
+    fi
     if [ -n "$inject_remote" ]; then
       win_args+=(--remote "$inject_remote")
     fi
