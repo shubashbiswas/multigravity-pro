@@ -885,6 +885,8 @@ launch_profile() {
   local profile=$1
   shift || true
 
+  validate_name "$profile"
+
   local profile_path
   local app
   local data_dir
@@ -921,11 +923,15 @@ launch_profile() {
 
   if is_windows_app "$app"; then
     local win_profile win_appdata win_localappdata win_data_dir win_ext_dir
+    local remote_agent_folder
     win_profile="$(wslpath -w "$profile_path")"
     win_appdata="$(wslpath -w "$profile_path/AppData/Roaming")"
     win_localappdata="$(wslpath -w "$profile_path/AppData/Local")"
     win_data_dir="$(wslpath -w "$data_dir")"
     win_ext_dir="$(wslpath -w "$ext_dir")"
+    remote_agent_folder="$HOME/.local/share/multigravity/remote-servers/$profile"
+    mkdir -p "$remote_agent_folder"
+    chmod 700 "$remote_agent_folder"
 
     local -a win_args=()
     [ "$has_user_data_dir" = false ] && win_args+=(--user-data-dir "$win_data_dir")
@@ -973,7 +979,8 @@ launch_profile() {
     HOME="$win_profile" \
     APPDATA="$win_appdata" \
     LOCALAPPDATA="$win_localappdata" \
-    WSLENV="USERPROFILE:HOME:APPDATA:LOCALAPPDATA" \
+    VSCODE_AGENT_FOLDER="$remote_agent_folder" \
+    WSLENV="USERPROFILE:HOME:APPDATA:LOCALAPPDATA:VSCODE_AGENT_FOLDER" \
     nohup "$app" ${win_args[@]+"${win_args[@]}"} >/dev/null 2>&1 &
     return 0
   fi

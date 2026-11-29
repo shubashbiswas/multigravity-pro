@@ -454,6 +454,7 @@ Default base path: `~/AntigravityProfiles/<name>` (or `%USERPROFILE%\Antigravity
 - **Shared Profile Store:** Uses `%USERPROFILE%\AntigravityProfiles\<name>` by default so profiles are shared seamlessly between PowerShell and WSL without slow `\\wsl.localhost` file locks.
 - **Start Menu Shortcuts:** Launch through the WSL Multigravity command so per-profile data paths and environment settings are applied consistently.
 - **Automatic Remote Attachment:** Passing a WSL Linux path (e.g., `multigravity work .`) opens its `vscode-remote://wsl+...` folder URI in a new window, while `/mnt/<drive>/...` paths are translated to Windows paths.
+- **Remote Server Isolation:** Each profile uses its own WSL remote-server data folder under `~/.local/share/multigravity/remote-servers/`, avoiding shared remote account state.
 
 ---
 
