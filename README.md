@@ -430,6 +430,7 @@ Default base path: `~/AntigravityProfiles/<name>` (or `%USERPROFILE%\Antigravity
 #### Windows
 - **Profile Folder:** `%USERPROFILE%\AntigravityProfiles\<name>`
 - **User Data:** `%USERPROFILE%\AntigravityProfiles\<name>\AppData\Roaming\Antigravity` & `Antigravity IDE`
+- **Antigravity Home:** `%USERPROFILE%\AntigravityProfiles\<name>\.gemini` (shared with the same profile launched from WSL)
 - **Extensions:**
   - `%USERPROFILE%\AntigravityProfiles\<name>\.antigravity\extensions`
   - `%USERPROFILE%\AntigravityProfiles\<name>\.antigravity-ide\extensions` (Antigravity IDE 2.0)
@@ -454,7 +455,8 @@ Default base path: `~/AntigravityProfiles/<name>` (or `%USERPROFILE%\Antigravity
 - **Shared Profile Store:** Uses `%USERPROFILE%\AntigravityProfiles\<name>` by default so profiles are shared seamlessly between PowerShell and WSL without slow `\\wsl.localhost` file locks.
 - **Start Menu Shortcuts:** Launch through the WSL Multigravity command so per-profile data paths and environment settings are applied consistently.
 - **Automatic Remote Attachment:** Passing a WSL Linux path (e.g., `multigravity work .`) opens its `vscode-remote://wsl+...` folder URI in a new window, while `/mnt/<drive>/...` paths are translated to Windows paths.
-- **Remote Server Isolation:** Each profile gets an isolated WSL home and remote-server data under `~/.local/share/multigravity/remote-servers/`. Existing home dotfiles are linked into that home to preserve your WSL development setup; `.gemini` and Antigravity server data remain profile-specific.
+- **Remote Server Isolation:** Each profile gets an isolated WSL home and remote-server data under `~/.local/share/multigravity/remote-servers/`. Existing home dotfiles are linked into that home to preserve your WSL development setup; `.gemini` links to the profile's shared Windows store so the same account is used from PowerShell and WSL. Any prior WSL-only `.gemini` data is preserved at `~/.local/share/multigravity/remote-servers/<name>/wsl-gemini-backup`.
+- **Concurrent Launches:** Use a named profile from Windows or WSL at a time; both launch paths share its profile and account state.
 
 ---
 

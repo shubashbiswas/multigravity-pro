@@ -287,6 +287,41 @@ remote_profile_dir() {
   printf '%s/.local/share/multigravity/remote-servers/%s\n' "$home" "$1"
 }
 
+share_remote_gemini_home() {
+  local remote_home=$1
+  local profile_gemini_home=$2
+  local wsl_gemini_backup=$3
+  local existing_target
+  local moved_wsl_gemini=false
+
+  mkdir -p "$profile_gemini_home"
+
+  if [ -L "$remote_home/.gemini" ]; then
+    existing_target="$(readlink "$remote_home/.gemini")"
+    if [ "$existing_target" = "$profile_gemini_home" ]; then
+      return 0
+    fi
+    abort "WSL profile home has an unexpected .gemini link: $existing_target"
+  fi
+
+  if [ -e "$remote_home/.gemini" ]; then
+    if [ -e "$wsl_gemini_backup" ] || [ -L "$wsl_gemini_backup" ]; then
+      abort "cannot preserve WSL Antigravity state: backup already exists at $wsl_gemini_backup"
+    fi
+    mv "$remote_home/.gemini" "$wsl_gemini_backup"
+    moved_wsl_gemini=true
+    print_info "Preserved WSL-only Antigravity state at $wsl_gemini_backup"
+  fi
+
+  if ! ln -s "$profile_gemini_home" "$remote_home/.gemini"; then
+    if [ "$moved_wsl_gemini" = true ]; then
+      mv "$wsl_gemini_backup" "$remote_home/.gemini" ||
+        abort "link failed and the previous WSL state remains at $wsl_gemini_backup"
+    fi
+    abort "could not link WSL Antigravity state to $profile_gemini_home"
+  fi
+}
+
 user_data_dir() {
   local profile_path=$1
   local app_path=${2-}
@@ -930,7 +965,8 @@ launch_profile() {
 
   if is_windows_app "$app"; then
     local win_profile win_appdata win_localappdata win_data_dir win_ext_dir
-    local remote_agent_folder remote_home remote_bash_env wsl_home win_userprofile home_item home_item_name
+    local remote_agent_folder remote_home remote_bash_env profile_gemini_home
+    local wsl_gemini_backup wsl_home win_userprofile home_item home_item_name
     win_profile="$(wslpath -w "$profile_path")"
     win_appdata="$(wslpath -w "$profile_path/AppData/Roaming")"
     win_localappdata="$(wslpath -w "$profile_path/AppData/Local")"
@@ -944,8 +980,11 @@ launch_profile() {
     remote_agent_folder="$(remote_profile_dir "$profile")"
     remote_home="$remote_agent_folder/home"
     remote_bash_env="$remote_agent_folder/bash_env"
+    profile_gemini_home="$profile_path/.gemini"
+    wsl_gemini_backup="$remote_agent_folder/wsl-gemini-backup"
     mkdir -p "$remote_home"
     chmod 700 "$remote_agent_folder" "$remote_home"
+    share_remote_gemini_home "$remote_home" "$profile_gemini_home" "$wsl_gemini_backup"
 
     for home_item in "$wsl_home"/.[!.]* "$wsl_home"/*; do
       [ -e "$home_item" ] || [ -L "$home_item" ] || continue
@@ -1159,6 +1198,10 @@ rename_profile() {
   local new_path
   local old_remote_path
   local new_remote_path
+  local old_gemini_home
+  local new_gemini_home
+  local old_remote_gemini_link
+  local temp_gemini_link
 
   validate_name "$old"
   validate_name "$new"
@@ -1167,6 +1210,9 @@ rename_profile() {
   new_path="$(profile_dir "$new")"
   old_remote_path="$(remote_profile_dir "$old")"
   new_remote_path="$(remote_profile_dir "$new")"
+  old_gemini_home="$old_path/.gemini"
+  new_gemini_home="$new_path/.gemini"
+  old_remote_gemini_link="$old_remote_path/home/.gemini"
 
   if [ ! -d "$old_path" ]; then
     abort "profile '$old' does not exist"
@@ -1178,10 +1224,21 @@ rename_profile() {
     { [ -e "$new_remote_path" ] || [ -L "$new_remote_path" ]; }; then
     abort "remote profile data for '$new' already exists"
   fi
+  if [ -L "$old_remote_gemini_link" ] &&
+    [ "$(readlink "$old_remote_gemini_link")" = "$old_gemini_home" ]; then
+    temp_gemini_link="$old_remote_path/home/.gemini.multigravity-tmp"
+    if [ -e "$temp_gemini_link" ] || [ -L "$temp_gemini_link" ]; then
+      abort "cannot update remote profile link: $temp_gemini_link already exists"
+    fi
+    ln -s "$new_gemini_home" "$temp_gemini_link"
+  fi
 
   mv "$old_path" "$new_path"
   if [ -d "$old_remote_path" ] || [ -L "$old_remote_path" ]; then
     mv "$old_remote_path" "$new_remote_path"
+    if [ -L "$new_remote_path/home/.gemini.multigravity-tmp" ]; then
+      mv -f "$new_remote_path/home/.gemini.multigravity-tmp" "$new_remote_path/home/.gemini"
+    fi
   fi
   remove_shortcut "$old"
   create_shortcut "$new"
